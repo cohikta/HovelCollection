@@ -89,7 +89,8 @@ class PlaybackSession extends ChangeNotifier {
     required this.store,
     required this.detail,
     required this._player,
-    this._standby,
+    required this.preopen,
+    this.standbyFactory,
     required int index,
     double position = 0,
     bool autoplay = true,
@@ -264,6 +265,9 @@ class PlaybackSession extends ChangeNotifier {
   DramaDetail detail;
   Player _player;
   Player? _standby;
+  final bool preopen;
+  final Player Function()? standbyFactory;
+  bool get _canPrime => preopen && standbyFactory != null;
   late final DanmakuController danmaku;
   late final PlaybackLoader _loader;
   late final PlaybackPreloader _preloader;
@@ -557,7 +561,7 @@ class PlaybackSession extends ChangeNotifier {
     final duration = state.duration.inMilliseconds;
     final position = state.position.inMilliseconds;
     final ahead = state.buffer.inMilliseconds - position;
-    if (_standby != null) {
+    if (_canPrime) {
       if (_standbyOpen &&
           DateTime.now().difference(_standbyAt) > const Duration(minutes: 8)) {
         _dropStandby();
@@ -1083,10 +1087,9 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _prime() {
-    final standby = _standby;
     final next = _index + 1;
     if (_closed ||
-        standby == null ||
+        !_canPrime ||
         _standbyIndex >= 0 ||
         !_preloader.ready ||
         next >= detail.episodes.length) {
@@ -1102,6 +1105,14 @@ class PlaybackSession extends ChangeNotifier {
     if (plan == null) {
       _standbyIndex = -1;
       return;
+    }
+    final standby = _standby ??= standbyFactory!();
+    if (_videoHidden && standby.platform is NativePlayer) {
+      unawaited(
+        (standby.platform as NativePlayer)
+            .setProperty('vid', 'no')
+            .catchError((Object _) {}),
+      );
     }
     _standbyPlan = plan;
     unawaited(_open(standby, plan));
