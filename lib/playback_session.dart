@@ -575,7 +575,7 @@ class PlaybackSession extends ChangeNotifier {
       }
       if (_standbyIndex >= 0 ||
           duration <= 0 ||
-          duration - position > 45000 ||
+          duration - position > 20000 ||
           ahead < 3000) {
         return;
       }
@@ -586,7 +586,7 @@ class PlaybackSession extends ChangeNotifier {
       }
       if (duration <= 0 ||
           position < 2000 ||
-          (position < duration ~/ 2 && duration - position > 45000) ||
+          (position < duration ~/ 2 && duration - position > 20000) ||
           ahead < 5000) {
         return;
       }
