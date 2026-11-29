@@ -91,6 +91,7 @@ class PlaybackSession extends ChangeNotifier {
     required this._player,
     Player? standby,
     Player Function()? createStandby,
+    this.prepareVideoOutput,
     required int index,
     double position = 0,
     bool autoplay = true,
@@ -273,6 +274,7 @@ class PlaybackSession extends ChangeNotifier {
   Player? _standby;
   final Player Function()? _createStandby;
   final bool _standbyEnabled;
+  final Future<void> Function(Player)? prepareVideoOutput;
   late final DanmakuController danmaku;
   late final PlaybackLoader _loader;
   late final PlaybackPreloader _preloader;
@@ -1121,7 +1123,21 @@ class PlaybackSession extends ChangeNotifier {
       _standby = standby;
       _watchMpvLogs(standby);
     }
-    unawaited(_open(standby, plan));
+    unawaited(_prepareStandby(standby, plan));
+  }
+
+  Future<void> _prepareStandby(Player standby, PlaybackPlan plan) async {
+    final preparing = prepareVideoOutput?.call(standby);
+    if (preparing != null) {
+      try {
+        await preparing.timeout(const Duration(seconds: 5));
+      } catch (_) {
+        if (identical(_standbyPlan, plan)) _dropStandby();
+        return;
+      }
+    }
+    if (_closed || !identical(_standbyPlan, plan)) return;
+    await _open(standby, plan);
   }
 
   Future<void> _open(Player standby, PlaybackPlan plan) async {

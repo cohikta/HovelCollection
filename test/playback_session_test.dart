@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:duanju_app/core_bridge.dart';
@@ -71,6 +72,7 @@ Future<(PlaybackSession, FakePlayer)> _open(
   double position = 0,
   FakePlayer? standby,
   Player Function()? createStandby,
+  Future<void> Function(Player)? prepareVideoOutput,
   bool autoplay = true,
 }) async {
   final player = FakePlayer();
@@ -81,6 +83,7 @@ Future<(PlaybackSession, FakePlayer)> _open(
     player: player,
     standby: standby,
     createStandby: createStandby,
+    prepareVideoOutput: prepareVideoOutput,
     index: index,
     position: position,
     autoplay: autoplay,
@@ -441,6 +444,58 @@ void main() {
 
     expect(created, 0);
     expect(session.standbyIndex, -1);
+  });
+
+  test('preopen waits for the video output before opening the standby',
+      () async {
+    final repository = _PlaybackRepository();
+    final store = await openStore();
+    final standby = FakePlayer();
+    final preparing = Completer<void>();
+    Player? preparedFor;
+    var prepared = 0;
+    final (session, player) = await _open(
+      repository,
+      store,
+      standby: standby,
+      prepareVideoOutput: (target) {
+        prepared++;
+        preparedFor = target;
+        return preparing.future;
+      },
+    );
+
+    await _settle(player);
+
+    expect(prepared, 1);
+    expect(identical(preparedFor, standby), isTrue);
+    expect(standby.opened, isEmpty,
+        reason: '纹理未就绪时不能先 open，否则切集会没有画面');
+
+    preparing.complete();
+    await pumpEventQueue();
+
+    expect(standby.opened.single.uri, 'https://media.test/2.m3u8');
+    expect(session.standbyIndex, 1);
+  });
+
+  test('a failed video output drops the standby instead of swapping to black',
+      () async {
+    final repository = _PlaybackRepository();
+    final store = await openStore();
+    final standby = FakePlayer();
+    final (session, player) = await _open(
+      repository,
+      store,
+      standby: standby,
+      prepareVideoOutput: (_) => Future<void>.error('texture unavailable'),
+    );
+
+    await _settle(player);
+
+    expect(standby.opened, isEmpty);
+    expect(session.standbyIndex, -1);
+    expect(session.standby, isNull);
   });
 
   test('jumping elsewhere drops the waiting next episode', () async {

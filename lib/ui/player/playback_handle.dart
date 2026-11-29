@@ -50,6 +50,7 @@ class PlaybackHandle {
       detail: detail,
       player: main,
       createStandby: preopen ? _player : null,
+      prepareVideoOutput: preopen ? _prepareVideo : null,
       index: index,
       position: position,
       autoplay: autoplay,
@@ -64,6 +65,10 @@ class PlaybackHandle {
     player,
     () => VideoController(player, configuration: _configuration),
   );
+
+  Future<void> _prepareVideo(Player player) async {
+    await video(player).platform.future;
+  }
 
   void dispose() => session.dispose();
 }
