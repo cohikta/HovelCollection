@@ -68,9 +68,6 @@ class PlaybackHandle {
 
   void dispose() {
     session.dispose();
-    for (final controller in _videos.values) {
-      controller.dispose();
-    }
     _videos.clear();
   }
 }
