@@ -70,6 +70,7 @@ Future<(PlaybackSession, FakePlayer)> _open(
   int index = 0,
   double position = 0,
   FakePlayer? standby,
+  Player Function()? createStandby,
   bool autoplay = true,
 }) async {
   final player = FakePlayer();
@@ -79,6 +80,7 @@ Future<(PlaybackSession, FakePlayer)> _open(
     detail: dramaDetail(_show, count: 3),
     player: player,
     standby: standby,
+    createStandby: createStandby,
     index: index,
     position: position,
     autoplay: autoplay,
@@ -394,6 +396,50 @@ void main() {
     expect(repository.resolved, hasLength(1));
     expect(player.stops, greaterThan(0));
     expect(repository.released, contains('session-1'));
+    expect(session.standbyIndex, -1);
+  });
+
+  test(
+    'the standby player is created only after a preopen plan exists',
+    () async {
+      final repository = _PlaybackRepository();
+      final store = await openStore();
+      var created = 0;
+      final (session, player) = await _open(
+        repository,
+        store,
+        createStandby: () {
+          created++;
+          return FakePlayer();
+        },
+      );
+
+      expect(created, 0);
+      await _settle(player);
+
+      expect(created, 1);
+      expect(session.standbyIndex, 1);
+      expect(session.standby, isNotNull);
+    },
+  );
+
+  test('the last episode never creates a standby player', () async {
+    final repository = _PlaybackRepository();
+    final store = await openStore();
+    var created = 0;
+    final (session, player) = await _open(
+      repository,
+      store,
+      index: 2,
+      createStandby: () {
+        created++;
+        return FakePlayer();
+      },
+    );
+
+    await _settle(player);
+
+    expect(created, 0);
     expect(session.standbyIndex, -1);
   });
 

@@ -89,11 +89,15 @@ class PlaybackSession extends ChangeNotifier {
     required this.store,
     required this.detail,
     required this._player,
-    this._standby,
+    Player? standby,
+    Player Function()? createStandby,
     required int index,
     double position = 0,
     bool autoplay = true,
-  }) : _engaged = autoplay,
+  }) : _standby = standby,
+       _createStandby = createStandby,
+       _standbyEnabled = standby != null || createStandby != null,
+       _engaged = autoplay,
        _index = index,
        _epoch = store.profileEpoch {
     final preferences = store.playbackPreferences;
@@ -112,13 +116,9 @@ class PlaybackSession extends ChangeNotifier {
     store.addListener(_accessChanged);
     store.addListener(_syncDanmakuOptions);
     store.addListener(_syncMedia);
-    if (Platform.isIOS && !kReleaseMode) {
-      for (final target in [_player, ?_standby]) {
-        _mpvLogSubscriptions.add(
-          target.stream.log.listen((log) => _logMpvHardware(target, log)),
-        );
-      }
-    }
+    _watchMpvLogs(_player);
+    final initialStandby = _standby;
+    if (initialStandby != null) _watchMpvLogs(initialStandby);
     _bind();
     _saveTimer = Timer.periodic(
       const Duration(seconds: 5),
@@ -205,6 +205,13 @@ class PlaybackSession extends ChangeNotifier {
   final _mpvLogSubscriptions = <StreamSubscription<PlayerLog>>[];
   String _videoOutputSession = '';
 
+  void _watchMpvLogs(Player target) {
+    if (!Platform.isIOS || kReleaseMode) return;
+    _mpvLogSubscriptions.add(
+      target.stream.log.listen((log) => _logMpvHardware(target, log)),
+    );
+  }
+
   void _logMpvHardware(Player target, PlayerLog log) {
     final message = log.text.trim();
     if (_closed ||
@@ -264,6 +271,8 @@ class PlaybackSession extends ChangeNotifier {
   DramaDetail detail;
   Player _player;
   Player? _standby;
+  final Player Function()? _createStandby;
+  final bool _standbyEnabled;
   late final DanmakuController danmaku;
   late final PlaybackLoader _loader;
   late final PlaybackPreloader _preloader;
@@ -557,7 +566,7 @@ class PlaybackSession extends ChangeNotifier {
     final duration = state.duration.inMilliseconds;
     final position = state.position.inMilliseconds;
     final ahead = state.buffer.inMilliseconds - position;
-    if (_standby != null) {
+    if (_standbyEnabled) {
       if (_standbyOpen &&
           DateTime.now().difference(_standbyAt) > const Duration(minutes: 8)) {
         _dropStandby();
@@ -1083,10 +1092,9 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _prime() {
-    final standby = _standby;
     final next = _index + 1;
     if (_closed ||
-        standby == null ||
+        !_standbyEnabled ||
         _standbyIndex >= 0 ||
         !_preloader.ready ||
         next >= detail.episodes.length) {
@@ -1104,6 +1112,15 @@ class PlaybackSession extends ChangeNotifier {
       return;
     }
     _standbyPlan = plan;
+    Player standby;
+    final existing = _standby;
+    if (existing != null) {
+      standby = existing;
+    } else {
+      standby = _createStandby!();
+      _standby = standby;
+      _watchMpvLogs(standby);
+    }
     unawaited(_open(standby, plan));
   }
 
@@ -1321,7 +1338,7 @@ class PlaybackSession extends ChangeNotifier {
 
   void _scheduleStandbyIdle() {
     _cancelStandbyIdle();
-    if (_standby == null) return;
+    if (!_standbyEnabled) return;
     _standbyIdleTimer = Timer(const Duration(minutes: 1), () {
       _standbyIdleTimer = null;
       if (_closed || _playIntent || _standbyIndex < 0) return;

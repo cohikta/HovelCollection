@@ -4,7 +4,7 @@ import 'dart:ui' show Size;
 import 'catalog_sort.dart';
 import 'desktop_player_bindings.dart';
 
-const playbackSpeeds = [.5, .75, 1.0, 1.1, 1.25, 1.5, 2.0, 3.0];
+const playbackSpeeds = [.5, .75, 1.0, 1.25, 1.5, 1.75, 2.0];
 const boostSpeeds = [1.5, 2.0, 2.5, 3.0, 4.0];
 const danmakuColors = [
   0xFFFFFFFF,

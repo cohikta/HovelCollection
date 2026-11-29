@@ -31,8 +31,7 @@ class PlaybackHandle {
   }) {
     final decoder = store.playbackPreferences.televisionDecoder;
     final main = _player();
-    final standby = preopen ? _player() : null;
-    final configuration =
+    _configuration =
         Platform.isAndroid && decoder == TelevisionDecoder.hardwareDirect
         ? const VideoControllerConfiguration(
             vo: 'mediacodec_embed',
@@ -44,16 +43,13 @@ class PlaybackHandle {
                 decoder == TelevisionDecoder.optimized ||
                 decoder == TelevisionDecoder.hardwareDirect,
           );
-    _videos[main] = VideoController(main, configuration: configuration);
-    if (standby != null) {
-      _videos[standby] = VideoController(standby, configuration: configuration);
-    }
+    _videos[main] = VideoController(main, configuration: _configuration);
     session = PlaybackSession(
       repository: repository,
       store: store,
       detail: detail,
       player: main,
-      standby: standby,
+      createStandby: preopen ? _player : null,
       index: index,
       position: position,
       autoplay: autoplay,
@@ -61,9 +57,13 @@ class PlaybackHandle {
   }
 
   late final PlaybackSession session;
+  late final VideoControllerConfiguration _configuration;
   final _videos = <Player, VideoController>{};
 
-  VideoController video(Player player) => _videos[player]!;
+  VideoController video(Player player) => _videos.putIfAbsent(
+    player,
+    () => VideoController(player, configuration: _configuration),
+  );
 
   void dispose() => session.dispose();
 }
