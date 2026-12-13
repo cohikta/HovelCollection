@@ -9,6 +9,7 @@
 #ifndef VIDEO_OUTPUT_H_
 #define VIDEO_OUTPUT_H_
 
+#include <atomic>
 #include <optional>
 
 #include <client.h>
@@ -40,6 +41,10 @@ typedef struct _VideoOutputConfiguration {
 
 class VideoOutput {
  public:
+  bool hardware_acceleration_used() const {
+    return hardware_acceleration_used_;
+  }
+
   int64_t texture_id() const { return texture_id_; }
   int64_t width() const {
     // H/W
@@ -120,6 +125,11 @@ class VideoOutput {
   std::unique_ptr<uint8_t[]> pixel_buffer_ = nullptr;
   std::unordered_map<int64_t, std::unique_ptr<FlutterDesktopPixelBuffer>>
       pixel_buffer_textures_ = {};
+
+  bool hardware_acceleration_used_ = false;
+
+  std::atomic<bool> render_pending_ = false;
+  std::atomic<uint32_t> render_error_count_ = 0;
 
   // Public notifier. This is called when a new texture is registered & texture
   // ID is changed. Only happens when video output resolution changes.

@@ -18,6 +18,19 @@
 #define SW_RENDERING_PIXEL_BUFFER_SIZE \
   (SW_RENDERING_MAX_WIDTH) * (SW_RENDERING_MAX_HEIGHT) * (4)
 
+namespace {
+  constexpr int64_t kResizeAlignment = 8;
+  constexpr int64_t kMinOutputSize = 32;
+
+  int64_t AlignUp(int64_t value, int64_t alignment) {
+    if (value <= 0) {
+      return alignment;
+    }
+    return ((value + alignment - 1) / alignment) * alignment;
+  }
+
+}
+
 VideoOutput::VideoOutput(int64_t handle,
                          VideoOutputConfiguration configuration,
                          flutter::PluginRegistrarWindows* registrar,
@@ -67,19 +80,23 @@ VideoOutput::VideoOutput(int64_t handle,
               reinterpret_cast<void*>(this));
           Resize(width_.value_or(1), height_.value_or(1));
           is_hardware_acceleration_enabled = true;
+          hardware_acceleration_used_ = true;
           std::cout << "media_kit: VideoOutput: Using H/W rendering."
                     << std::endl;
         } else {
-          std::cout << "media_kit: VideoOutput: D3D11 render context failed: "
-                    << mpv_error_string(err)
-                    << ", falling back to S/W rendering." << std::endl;
+          std::cout << "media_kit: VideoOutput: [PERF WARNING] D3D11 render "
+                       "context failed: " << mpv_error_string(err) << std::endl;
+          std::cout << "media_kit: VideoOutput: [PERF WARNING] Falling back to "
+                       "S/W rendering: up to 1920x1080 RGBA CPU copy + "
+                       "CPU->GPU upload per frame." << std::endl;
         }
       } catch (const std::exception& e) {
-        std::cout << "media_kit: VideoOutput: D3D11 init failed: " << e.what()
-                  << ", falling back to S/W rendering." << std::endl;
+        std::cout << "media_kit: VideoOutput: [PERF WARNING] D3D11 init failed: "
+                  << e.what() << ", falling back to S/W rendering."
+                  << std::endl;
       } catch (...) {
-        std::cout << "media_kit: VideoOutput: D3D11 init failed (unknown), "
-                     "falling back to S/W rendering."
+        std::cout << "media_kit: VideoOutput: [PERF WARNING] D3D11 init failed "
+                     "(unknown), falling back to S/W rendering."
                   << std::endl;
       }
       if (!is_hardware_acceleration_enabled) {
@@ -88,7 +105,9 @@ VideoOutput::VideoOutput(int64_t handle,
       }
     }
     if (!is_hardware_acceleration_enabled) {
-      std::cout << "media_kit: VideoOutput: Using S/W rendering." << std::endl;
+      std::cout << "media_kit: VideoOutput: [PERF WARNING] Using S/W "
+                   "rendering; expect significantly higher CPU and bus usage."
+                << std::endl;
       // Allocate a "large enough" buffer ahead of time.
       pixel_buffer_ =
           std::make_unique<uint8_t[]>(SW_RENDERING_PIXEL_BUFFER_SIZE);
@@ -128,7 +147,8 @@ VideoOutput::~VideoOutput() {
       mpv_render_context_set_update_callback(render_context_, nullptr,
                                               nullptr);
       if (surface_manager_ != nullptr) {
-        surface_manager_->Draw([&]() { mpv_render_context_free(render_context_); });
+        surface_manager_->Draw(
+            [&]() { mpv_render_context_free(render_context_); }, false);
       } else {
         mpv_render_context_free(render_context_);
       }
@@ -177,8 +197,20 @@ void VideoOutput::NotifyRender() {
   if (destroyed_) {
     return;
   }
-  thread_pool_ref_->Post(std::bind(&VideoOutput::CheckAndResize, this));
-  thread_pool_ref_->Post(std::bind(&VideoOutput::Render, this));
+  if (render_pending_.exchange(true)) {
+    return;
+  }
+  thread_pool_ref_->Post([this]() {
+    struct Reset {
+      std::atomic<bool>& flag;
+      ~Reset() { flag.store(false); }
+    } reset{render_pending_};
+    if (destroyed_) {
+      return;
+    }
+    CheckAndResize();
+    Render();
+  });
 }
 
 void VideoOutput::Render() {
@@ -198,8 +230,11 @@ void VideoOutput::Render() {
       };
       auto err = mpv_render_context_render(render_context_, params);
       if (err < 0) {
-        std::cout << "media_kit: VideoOutput: mpv_render_context_render(D3D11): "
-                  << mpv_error_string(err) << std::endl;
+        if (render_error_count_.fetch_add(1) % 120 == 0) {
+          std::cout << "media_kit: VideoOutput: mpv_render_context_render(D3D11): "
+                    << mpv_error_string(err) << " (further errors suppressed)"
+                    << std::endl;
+        }
         return;
       }
       rendered = true;
@@ -253,28 +288,38 @@ void VideoOutput::SetTextureUpdateCallback(
 void VideoOutput::SetSize(std::optional<int64_t> width,
                           std::optional<int64_t> height) {
   thread_pool_ref_->Post([&, width, height]() {
-    if (width.has_value()) {
+    const bool width_valid =
+        width.has_value() && width.value() >= kMinOutputSize;
+    const bool height_valid =
+        height.has_value() && height.value() >= kMinOutputSize;
+    if (!width_valid || !height_valid) {
+      std::cout << "media_kit: VideoOutput: [SIZE] ignored invalid SetSize "
+                << (width.has_value() ? width.value() : -1) << " x "
+                << (height.has_value() ? height.value() : -1) << std::endl;
+      return;
+    }
+    std::cout << "media_kit: VideoOutput: [SIZE] SetSize "
+              << width.value() << " x " << height.value() << std::endl;
+    if (width_valid) {
       // H/W
       if (surface_manager_ != nullptr) {
         width_ = width.value();
       }
       // S/W
       if (pixel_buffer_ != nullptr) {
-        // Limit width if software rendering is being used.
         width_ = std::clamp(width.value(), static_cast<int64_t>(0),
                             static_cast<int64_t>(SW_RENDERING_MAX_WIDTH));
       }
     } else {
       width_ = std::nullopt;
     }
-    if (height.has_value()) {
+    if (height_valid) {
       // H/W
       if (surface_manager_ != nullptr) {
         height_ = height.value();
       }
       // S/W
       if (pixel_buffer_ != nullptr) {
-        // Limit width if software rendering is being used.
         height_ = std::clamp(height.value(), static_cast<int64_t>(0),
                              static_cast<int64_t>(SW_RENDERING_MAX_HEIGHT));
       }
@@ -290,10 +335,14 @@ void VideoOutput::CheckAndResize() {
   }
   // Check if a new texture with different dimensions is needed.
   auto required_width = GetVideoWidth(), required_height = GetVideoHeight();
-  if (required_width < 1 || required_height < 1) {
-    // Invalid.
+  if (required_width < kMinOutputSize ||
+      required_height < kMinOutputSize) {
     return;
   }
+
+  const int64_t aligned_width = AlignUp(required_width, kResizeAlignment);
+  const int64_t aligned_height = AlignUp(required_height, kResizeAlignment);
+
   int64_t current_width = -1, current_height = -1;
   if (surface_manager_ != nullptr) {
     current_width = surface_manager_->width();
@@ -312,15 +361,16 @@ void VideoOutput::CheckAndResize() {
   // Either H/W or S/W rendered.
   assert(current_width > 0);
   assert(current_height > 0);
-  if (required_width == current_width && required_height == current_height) {
+  if (aligned_width == current_width && aligned_height == current_height) {
     // No creation of new texture required.
     return;
   }
-  Resize(required_width, required_height);
+  Resize(aligned_width, aligned_height);
 }
 
 void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
-  std::cout << required_width << " " << required_height << std::endl;
+  std::cout << "media_kit: VideoOutput: [SIZE] Resize " << required_width
+            << " x " << required_height << std::endl;
   // Unregister previously registered texture & delete underlying objects.
   if (texture_id_) {
     registrar_->texture_registrar()->UnregisterTexture(
@@ -374,7 +424,8 @@ void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
                   surface_manager_ == nullptr) {
                 return (FlutterDesktopGpuSurfaceDescriptor*)nullptr;
               }
-              surface_manager_->Read();
+              // No GPU work here; the frame was already published by
+              // D3D11SurfaceManager::Draw() on the render thread.
               return it->second.get();
             }));
     // Register new texture.
@@ -472,7 +523,8 @@ int64_t VideoOutput::GetVideoWidth() {
       return SW_RENDERING_MAX_WIDTH;
     }
     if (height >= SW_RENDERING_MAX_HEIGHT) {
-      return width / height * SW_RENDERING_MAX_HEIGHT;
+      return height > 0 ? width * SW_RENDERING_MAX_HEIGHT / height
+                        : SW_RENDERING_MAX_WIDTH;
     }
   }
 
@@ -521,7 +573,8 @@ int64_t VideoOutput::GetVideoHeight() {
       return SW_RENDERING_MAX_HEIGHT;
     }
     if (width >= SW_RENDERING_MAX_WIDTH) {
-      return height / width * SW_RENDERING_MAX_WIDTH;
+      return width > 0 ? height * SW_RENDERING_MAX_WIDTH / width
+                       : SW_RENDERING_MAX_HEIGHT;
     }
   }
 

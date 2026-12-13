@@ -6,6 +6,7 @@
 import 'dart:io';
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import 'package:synchronized/synchronized.dart';
@@ -47,6 +48,151 @@ class NativeVideoController extends PlatformVideoController {
   /// Height of the video (from [VideoParams]).
   int? videoParamsHeight;
 
+  static const int kDefaultMaxOutputWidth = 1920;
+  static const int kDefaultMaxOutputHeight = 1080;
+  static const double kMinLogicalDisplaySize = 32.0;
+  static const int kMinOutputSize = 64;
+  static const int kMinVideoParamSize = 16;
+  static const int kSizeEpsilon = 2;
+
+  int? displayWidth;
+  int? displayHeight;
+
+  bool displaySizeDriven = false;
+
+  double? lastGoodLogicalWidth;
+  double? lastGoodLogicalHeight;
+  double? lastGoodDevicePixelRatio;
+
+  static ({int width, int height}) computeOutputSize({
+    required double logicalWidth,
+    required double logicalHeight,
+    required double devicePixelRatio,
+    required int videoWidth,
+    required int videoHeight,
+    int maxWidth = kDefaultMaxOutputWidth,
+    int maxHeight = kDefaultMaxOutputHeight,
+  }) {
+    final int srcW =
+        videoWidth >= kMinVideoParamSize ? videoWidth : maxWidth;
+    final int srcH =
+        videoHeight >= kMinVideoParamSize ? videoHeight : maxHeight;
+    final double dpr = devicePixelRatio > 0 ? devicePixelRatio : 1.0;
+
+    final bool validDisplay =
+        logicalWidth >= kMinLogicalDisplaySize &&
+        logicalHeight >= kMinLogicalDisplaySize;
+    final double pw =
+        validDisplay ? logicalWidth * dpr : maxWidth.toDouble();
+    final double ph =
+        validDisplay ? logicalHeight * dpr : maxHeight.toDouble();
+
+    final double capW = math.min(pw, maxWidth.toDouble());
+    final double capH = math.min(ph, maxHeight.toDouble());
+    final double scale =
+        math.min(math.min(capW / srcW, capH / srcH), 1.0);
+    int w = (srcW * scale).floor();
+    int h = (srcH * scale).floor();
+    if (w < kMinOutputSize) w = math.min(kMinOutputSize, maxWidth);
+    if (h < kMinOutputSize) h = math.min(kMinOutputSize, maxHeight);
+    return (width: w, height: h);
+  }
+
+  Future<void> setSizeFromDisplay({
+    required double logicalWidth,
+    required double logicalHeight,
+    required double devicePixelRatio,
+    int maxWidth = kDefaultMaxOutputWidth,
+    int maxHeight = kDefaultMaxOutputHeight,
+    bool force = false,
+  }) async {
+    double w = logicalWidth;
+    double h = logicalHeight;
+    double dpr = devicePixelRatio > 0 ? devicePixelRatio : 1.0;
+
+    if (w < kMinLogicalDisplaySize || h < kMinLogicalDisplaySize) {
+      final lw = lastGoodLogicalWidth;
+      final lh = lastGoodLogicalHeight;
+      final ld = lastGoodDevicePixelRatio;
+      if (lw == null || lh == null || ld == null) {
+        return;
+      }
+      w = lw;
+      h = lh;
+      dpr = ld;
+    } else {
+      final int pw = (w * dpr).round();
+      final int ph = (h * dpr).round();
+      if (!force &&
+          displaySizeDriven &&
+          displayWidth != null &&
+          displayHeight != null &&
+          (displayWidth! - pw).abs() <= kSizeEpsilon &&
+          (displayHeight! - ph).abs() <= kSizeEpsilon) {
+        return;
+      }
+      lastGoodLogicalWidth = w;
+      lastGoodLogicalHeight = h;
+      lastGoodDevicePixelRatio = dpr;
+    }
+
+    displayWidth = (w * dpr).round();
+    displayHeight = (h * dpr).round();
+    displaySizeDriven = true;
+
+    final int vw = videoParamsWidth ?? 0;
+    final int vh = videoParamsHeight ?? 0;
+    if (vw < kMinVideoParamSize || vh < kMinVideoParamSize) {
+      return;
+    }
+    final out = computeOutputSize(
+      logicalWidth: w,
+      logicalHeight: h,
+      devicePixelRatio: dpr,
+      videoWidth: vw,
+      videoHeight: vh,
+      maxWidth: maxWidth,
+      maxHeight: maxHeight,
+    );
+    await setSize(width: out.width, height: out.height);
+  }
+
+  Future<void> _applyFallbackSize() async {
+    final int vw =
+        (videoParamsWidth ?? 0) >= kMinVideoParamSize
+            ? videoParamsWidth!
+            : kDefaultMaxOutputWidth;
+    final int vh =
+        (videoParamsHeight ?? 0) >= kMinVideoParamSize
+            ? videoParamsHeight!
+            : kDefaultMaxOutputHeight;
+    final out = computeOutputSize(
+      logicalWidth: vw.toDouble(),
+      logicalHeight: vh.toDouble(),
+      devicePixelRatio: 1.0,
+      videoWidth: vw,
+      videoHeight: vh,
+    );
+    await setSize(width: out.width, height: out.height);
+  }
+
+  Future<void> _reapplySize() async {
+    final lw = lastGoodLogicalWidth;
+    final lh = lastGoodLogicalHeight;
+    final ld = lastGoodDevicePixelRatio;
+    if (lw != null && lh != null && ld != null) {
+
+      await setSizeFromDisplay(
+        logicalWidth: lw,
+        logicalHeight: lh,
+        devicePixelRatio: ld,
+        force: true,
+      );
+    } else {
+      await _applyFallbackSize();
+    }
+  }
+
   /// [Lock] used to synchronize [onLoadHooks], [onUnloadHooks] & [subscription].
   final lock = Lock();
 
@@ -74,11 +220,10 @@ class NativeVideoController extends PlatformVideoController {
         height = configuration.height {
     videoParamsSubscription = player.stream.videoParams.listen(
       (event) => lock.synchronized(() async {
-        if ([0, null].contains(event.dw) || [0, null].contains(event.dh)) {
+        if ((event.dw ?? 0) < kMinVideoParamSize ||
+            (event.dh ?? 0) < kMinVideoParamSize) {
           return;
         }
-
-        final int handle = await player.handle;
 
         final int width;
         final int height;
@@ -98,14 +243,12 @@ class NativeVideoController extends PlatformVideoController {
         videoParamsWidth = width;
         videoParamsHeight = height;
 
-        await _channel.invokeMethod(
-          'VideoOutputManager.SetSize',
-          {
-            'handle': handle.toString(),
-            'width': width.toString(),
-            'height': height.toString(),
-          },
-        );
+        if (configuration.width != null &&
+            configuration.height != null &&
+            !displaySizeDriven) {
+          return;
+        }
+        await _reapplySize();
       }),
     );
   }
@@ -211,6 +354,12 @@ class NativeVideoController extends PlatformVideoController {
       return;
     }
     if (width != null && height != null) {
+      if (width < kMinOutputSize || height < kMinOutputSize) {
+        debugPrint('NativeVideoController: [SIZE] rejected $width x $height '
+            '(below kMinOutputSize=$kMinOutputSize)');
+        return;
+      }
+      debugPrint('NativeVideoController: [SIZE] setSize $width x $height');
       this.width = width;
       this.height = height;
       await _channel.invokeMethod(
@@ -224,14 +373,13 @@ class NativeVideoController extends PlatformVideoController {
     } else {
       this.width = null;
       this.height = null;
-      await _channel.invokeMethod(
-        'VideoOutputManager.SetSize',
-        {
-          'handle': handle.toString(),
-          'width': videoParamsWidth?.toString() ?? 'null',
-          'height': videoParamsHeight?.toString() ?? 'null',
-        },
-      );
+      displaySizeDriven = false;
+      displayWidth = null;
+      displayHeight = null;
+      lastGoodLogicalWidth = null;
+      lastGoodLogicalHeight = null;
+      lastGoodDevicePixelRatio = null;
+      await _applyFallbackSize();
     }
   }
 
