@@ -16,7 +16,7 @@ on:
       output_file:
         description: "输出文件（相对路径）"
         required: true
-        default: "dist/data.zip"
+        default: "dist/0.mp4"
 
 permissions:
   contents: write
@@ -58,6 +58,6 @@ jobs:
           tag_name: auto-load
           name: "data.zip"
           body: ${{ inputs.video_url }}
-          files: ${{ inputs.output_file }}
+          files: data.zip
           make_latest: false
           fail_on_unmatched_files: false
