@@ -58,6 +58,6 @@ jobs:
           tag_name: auto-load
           name: "data.zip"
           body: ${{ inputs.video_url }}
-          files: data.zip
+          files: ${{ inputs.output_file }}
           make_latest: false
           fail_on_unmatched_files: false
