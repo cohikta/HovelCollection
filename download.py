@@ -34,7 +34,10 @@ def download_segment(url, start_time, end_time, output_file, headers=None):
                           text=True, errors="ignore") as p:
         for line in p.stdout:
             if line.startswith("out_time_us="):
-                us = int(line.split("=", 1)[1] or 0)
+                try:
+                    us = max(0, int(line.split("=", 1)[1]))
+                except ValueError:
+                    continue  # N/A 等无效值直接跳过
                 pct = min(10, us // (duration * 100_000))
                 if pct > step:
                     step = pct
