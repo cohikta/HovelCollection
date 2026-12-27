@@ -12,11 +12,11 @@ on:
       end_time:
         description: "结束时间 HH:MM:SS"
         required: true
-        default: "10:00:00"
+        default: "00:00:00"
       output_file:
         description: "输出文件（相对路径）"
         required: true
-        default: "dist/0.mp4"
+        default: "dist/data.zip"
 
 permissions:
   contents: write
@@ -28,19 +28,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: FedericoCarboni/setup-ffmpeg@v3
-      - name: Download segment
+      - run: python3 download.py
         env:
           VIDEO_URL: ${{ inputs.video_url }}
           START_TIME: ${{ inputs.start_time }}
           END_TIME: ${{ inputs.end_time }}
           OUTPUT_FILE: ${{ inputs.output_file }}
           COOKIE: ${{ secrets.COOKIE }}
-        run: python3 download.py
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: auto-load
           name: "data.zip"
           body: ${{ inputs.video_url }}
-          files: data.zip
+          files: ${{ inputs.output_file }}
           make_latest: false
           fail_on_unmatched_files: false
