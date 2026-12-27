@@ -18,30 +18,28 @@ on:
         required: true
         default: "dist/0.mp4"
 
+permissions:
+  contents: write
+
 jobs:
   download:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Download segment
+      - uses: FedericoCarboni/setup-ffmpeg@v3
+      - run: python3 download.py
         env:
           VIDEO_URL: ${{ inputs.video_url }}
           START_TIME: ${{ inputs.start_time }}
           END_TIME: ${{ inputs.end_time }}
           OUTPUT_FILE: ${{ inputs.output_file }}
           COOKIE: ${{ secrets.COOKIE }}
-        run: python3 download.py
-      - name: Upload to Release
-        uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: auto-load
           name: "data.zip"
           body: ${{ inputs.video_url }}
-          files: 'data.zip'
+          files: data.zip
           make_latest: false
           fail_on_unmatched_files: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
