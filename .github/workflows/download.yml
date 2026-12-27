@@ -27,15 +27,32 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: FedericoCarboni/setup-ffmpeg@v3
-      - name: Download segment
+
+      - name: Cache ffmpeg deb
+        id: cache-ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: ~/ffmpeg-debs
+          key: ffmpeg-deb-${{ runner.os }}-v1
+
+      - name: Setup ffmpeg
+        run: |
+          if ! ls ~/ffmpeg-debs/*.deb >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --download-only ffmpeg
+            mkdir -p ~/ffmpeg-debs
+            cp /var/cache/apt/archives/*.deb ~/ffmpeg-debs/
+          fi
+          sudo dpkg -i ~/ffmpeg-debs/*.deb || sudo apt-get install -y ffmpeg
+
+      - run: python3 download.py
         env:
           VIDEO_URL: ${{ inputs.video_url }}
           START_TIME: ${{ inputs.start_time }}
           END_TIME: ${{ inputs.end_time }}
           OUTPUT_FILE: ${{ inputs.output_file }}
           COOKIE: ${{ secrets.COOKIE }}
-        run: python3 download.py
+
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: auto-load
