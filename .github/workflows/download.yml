@@ -28,13 +28,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: FedericoCarboni/setup-ffmpeg@v3
-      - run: python3 download.py
+      - name: Download segment
         env:
           VIDEO_URL: ${{ inputs.video_url }}
           START_TIME: ${{ inputs.start_time }}
           END_TIME: ${{ inputs.end_time }}
           OUTPUT_FILE: ${{ inputs.output_file }}
           COOKIE: ${{ secrets.COOKIE }}
+        run: python3 download.py
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: auto-load
