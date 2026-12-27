@@ -1,0 +1,47 @@
+name: Download clip
+on:
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: "视频 URL"
+        required: true
+      start_time:
+        description: "开始时间 HH:MM:SS"
+        required: true
+        default: "00:00:00"
+      end_time:
+        description: "结束时间 HH:MM:SS"
+        required: true
+        default: "10:00:00"
+      output_file:
+        description: "输出文件（相对路径）"
+        required: true
+        default: "dist/0.mp4"
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Download segment
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+          START_TIME: ${{ inputs.start_time }}
+          END_TIME: ${{ inputs.end_time }}
+          OUTPUT_FILE: ${{ inputs.output_file }}
+          COOKIE: ${{ secrets.COOKIE }}
+        run: python3 download.py
+      - name: Upload to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: auto-load
+          name: "data.zip"
+          body: ${{ inputs.video_url }}
+          files: 'data.zip'
+          make_latest: false
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
